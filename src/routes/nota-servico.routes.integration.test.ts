@@ -546,7 +546,7 @@ describe('Gestao de rascunhos de notas de servico HTTP', () => {
       .send({
         clienteId: cliente.id,
         servicoId: servico.id,
-        valorServico: 700,
+        valorServico: 200,
         descricao: 'Consultoria corrigida',
         serieDps: '1',
         numeroDps: '2',
@@ -567,7 +567,7 @@ describe('Gestao de rascunhos de notas de servico HTTP', () => {
       '12345678901234567890123456789012345678901234567890',
     );
     expect(substituicao.body.codigoMotivoSubstituicao).toBe('99');
-    expect(substituicao.body.valorServico).toBe(700);
+    expect(substituicao.body.valorServico).toBe(200);
     expect(original?.status).toBe('EMITIDA');
   });
 
