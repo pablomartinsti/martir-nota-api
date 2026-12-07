@@ -127,6 +127,18 @@ npm run test:integration
 
 ## Deploy da API
 
+O workflow `Deploy VPS` publica automaticamente os pushes da branch
+`production`. O GitHub executa o build, os testes unitarios e de integracao,
+publica a imagem no GHCR e atualiza a API por SSH. A VPS baixa a imagem
+compilada e verifica o health check. Se a nova imagem falhar, o script
+`scripts/deploy-vps.sh` restaura a imagem anterior.
+
+O workflow usa os secrets `VPS_HOST`, `VPS_PORT`, `VPS_USER`,
+`VPS_SSH_KEY` e `VPS_KNOWN_HOSTS`. A chave de deploy na VPS executa
+somente `/usr/local/sbin/martir-nota-deploy`. Os XSDs e o arquivo
+`.env.production` sao mantidos no servidor. O ultimo digest implantado
+fica em `.env.deploy`.
+
 A API pode rodar em Docker na VPS usando banco PostgreSQL externo, como Neon.
 Para producao, copie `.env.production.example` para `.env.production` no
 servidor e preencha os segredos reais. Nao versionar `.env.production`.

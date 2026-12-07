@@ -51,6 +51,7 @@ export type TransportadorHttpSefinNacional = (
 
 const TIMEOUT_PADRAO_MS = 15_000;
 const ENDPOINT_ENVIO_DPS_PADRAO = '/nfse';
+const INTERVALO_REENVIO_E0008_MS = 10_000;
 
 export class ClienteHttpSefinNacional implements ClienteNfseNacional {
   private readonly parserResposta = new RespostaSefinNacionalParser();
@@ -74,8 +75,24 @@ export class ClienteHttpSefinNacional implements ClienteNfseNacional {
         input,
         timeoutMs,
       );
-      const resposta = await this.transportador(requisicao);
-      const corpo = this.parserResposta.parsear(resposta.body);
+      let resposta = await this.transportador(requisicao);
+      let corpo = this.parserResposta.parsear(resposta.body);
+
+      if (resposta.status === 400) {
+        const erros = this.parserResposta.extrairErros(corpo, resposta.status);
+
+        if (
+          erros.length > 0 &&
+          erros.every((erro) => erro.codigo === 'E0008')
+        ) {
+          // Reutiliza a DPS assinada para que o horario de emissao seja preservado.
+          await new Promise<void>((resolve) =>
+            setTimeout(resolve, INTERVALO_REENVIO_E0008_MS),
+          );
+          resposta = await this.transportador(requisicao);
+          corpo = this.parserResposta.parsear(resposta.body);
+        }
+      }
 
       if (resposta.status < 200 || resposta.status >= 300) {
         return {

@@ -1,0 +1,4 @@
+services:
+  api:
+    image: ${NFSE_DEPLOY_IMAGE:?Informe a imagem do deploy}
+    pull_policy: never

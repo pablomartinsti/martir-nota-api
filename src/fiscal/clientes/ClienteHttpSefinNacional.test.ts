@@ -19,6 +19,17 @@ import {
 const xmlAssinado = '<DPS><Signature>assinatura</Signature></DPS>';
 const xmlNfseAutorizada =
   '<NFSe><infNFSe><nNFSe>789</nNFSe></infNFSe></NFSe>';
+const rejeicaoE0008 = {
+  status: 400,
+  body: JSON.stringify({
+    Erros: [
+      {
+        Codigo: 'E0008',
+        Descricao: 'Data de emissao posterior ao processamento.',
+      },
+    ],
+  }),
+};
 
 describe('ClienteHttpSefinNacional', () => {
   it('deve enviar DPS assinada com certificado cliente e normalizar resposta de sucesso', async () => {
@@ -77,6 +88,131 @@ describe('ClienteHttpSefinNacional', () => {
         xmlAutorizado: xmlNfseAutorizada,
       });
     } finally {
+      certificado.limpar();
+    }
+  });
+
+  it.each([
+    {
+      cenario: 'autorizacao em homologacao',
+      ambienteFiscal: AmbienteFiscal.HOMOLOGACAO,
+      respostaFinal: {
+        status: 201,
+        body: JSON.stringify({ idDps: 'DPS-123', chaveAcesso: 'CHAVE-456' }),
+      },
+      resultadoEsperado: {
+        sucesso: true,
+        statusHttp: 201,
+        protocolo: 'DPS-123',
+        chaveAcesso: 'CHAVE-456',
+      },
+    },
+    {
+      cenario: 'nova rejeicao em producao',
+      ambienteFiscal: AmbienteFiscal.PRODUCAO,
+      respostaFinal: rejeicaoE0008,
+      resultadoEsperado: {
+        sucesso: false,
+        statusHttp: 400,
+        erros: [
+          {
+            codigo: 'E0008',
+            mensagem: 'Data de emissao posterior ao processamento.',
+          },
+        ],
+      },
+    },
+  ])(
+    'deve aguardar e reenviar a mesma DPS uma unica vez apos E0008 ($cenario)',
+    async ({ ambienteFiscal, respostaFinal, resultadoEsperado }) => {
+      const certificado = criarCertificadoTeste();
+      const transportador = vi
+        .fn<TransportadorHttpSefinNacional>()
+        .mockResolvedValueOnce(rejeicaoE0008)
+        .mockResolvedValue(respostaFinal);
+      const cliente = criarClienteTeste(transportador, {
+        certificadoPath: certificado.caminho,
+        certificadoSenha: 'senha-teste',
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const timer = vi.spyOn(globalThis, 'setTimeout');
+
+      try {
+        const envio = cliente.enviarDpsAssinada({ ambienteFiscal, xmlAssinado });
+        await vi.waitFor(() =>
+          expect(timer).toHaveBeenCalledWith(expect.any(Function), 10_000),
+        );
+
+        await vi.advanceTimersByTimeAsync(9_000);
+        expect(transportador).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(await envio).toMatchObject(resultadoEsperado);
+        expect(transportador).toHaveBeenCalledTimes(2);
+        expect(transportador.mock.calls[1][0]).toBe(
+          transportador.mock.calls[0][0],
+        );
+        const body = JSON.parse(transportador.mock.calls[1][0].body!);
+        expect(
+          gunzipSync(Buffer.from(body.dpsXmlGZipB64, 'base64')).toString('utf8'),
+        ).toBe(xmlAssinado);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        timer.mockRestore();
+        vi.clearAllTimers();
+        vi.useRealTimers();
+        certificado.limpar();
+      }
+    },
+  );
+
+  it.each([
+    {
+      cenario: 'E0008 junto de outra rejeicao',
+      resposta: {
+        status: 400,
+        body: JSON.stringify({
+          Erros: [
+            { Codigo: 'E0008', Descricao: 'Data futura.' },
+            { Codigo: 'E0166', Descricao: 'Regime de apuracao ausente.' },
+          ],
+        }),
+      },
+    },
+    {
+      cenario: 'falha HTTP 500 com E0008',
+      resposta: { ...rejeicaoE0008, status: 500 },
+    },
+    {
+      cenario: 'rejeicao sem codigo',
+      resposta: { status: 400, body: JSON.stringify({ Erros: [] }) },
+    },
+  ])('deve encerrar o envio sem repetir quando houver $cenario', async ({ resposta }) => {
+    const certificado = criarCertificadoTeste();
+    const transportador = vi
+      .fn<TransportadorHttpSefinNacional>()
+      .mockResolvedValue(resposta);
+    const cliente = criarClienteTeste(transportador, {
+      certificadoPath: certificado.caminho,
+      certificadoSenha: 'senha-teste',
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    try {
+      const envio = cliente.enviarDpsAssinada({
+        ambienteFiscal: AmbienteFiscal.PRODUCAO,
+        xmlAssinado,
+      });
+      await vi.waitFor(() => expect(transportador).toHaveBeenCalledOnce());
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await envio).toMatchObject({
+        sucesso: false,
+        statusHttp: resposta.status,
+      });
+      expect(transportador).toHaveBeenCalledOnce();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
       certificado.limpar();
     }
   });
